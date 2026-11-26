@@ -1,0 +1,109 @@
+name: Cập nhật dashboard Kindle
+
+on:
+  schedule:
+    # Giờ trong cron là UTC (giờ VN = UTC + 7). GitHub có thể chạy trễ.
+    # 8:00–23:45 giờ VN: 15 phút/lần (01:00–16:45 UTC)
+    - cron: "*/15 1-16 * * *"
+    # 0:00 và 4:00 giờ VN: 4 tiếng/lần (17:00, 21:00 UTC)
+    - cron: "0 17,21 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow requests
+      - name: Tải font Inter (nếu repo chưa có)
+        continue-on-error: true
+        run: |
+          if [ ! -f fonts/Inter-Regular.otf ]; then
+            mkdir -p fonts
+            curl -fsSL --retry 3 --retry-delay 5 -o /tmp/inter.zip https://github.com/rsms/inter/releases/download/v4.0/Inter-4.0.zip
+            unzip -j -o /tmp/inter.zip 'extras/otf/Inter-Regular.otf' 'extras/otf/Inter-Medium.otf' 'extras/otf/Inter-SemiBold.otf' 'extras/otf/Inter-Bold.otf' -d fonts
+          fi
+          ls -la fonts
+      - name: Vẽ dashboard
+        env:
+          DATA_URL: ${{ secrets.DATA_URL }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          DASH_SKIP_CALENDARS: ${{ vars.DASH_SKIP_CALENDARS }}
+          DASH_LAYOUT: ${{ vars.DASH_LAYOUT || 'lich' }}   # lich (mặc định) / claude
+          # Toạ độ thành phố cho thời tiết — sửa 2 số dưới (lấy từ Google Maps)
+          DASH_LAT: "10.7769"
+          DASH_LON: "106.7009"
+          # Tiêu đề bố cục claude (tuỳ chọn)
+          DASH_TITLE: "Claude"
+          # Cỡ chữ: 0.95 hợp với Paperwhite 3 (6"); 1.1 = chữ to hơn, ảnh và lịch nhỏ lại
+          DASH_SCALE: "0.95"
+          # Độ phân giải màn Kindle: PW5 (11th gen) 1236x1648 · PW6 (12th gen) 1264x1680 · PW4 (10th gen) 1072x1448
+          DASH_W: "1072"
+          DASH_H: "1448"
+          # Chi phí API (tuỳ chọn): tạo secret ANTHROPIC_ADMIN_KEY / OPENAI_ADMIN_KEY. Không có thì bỏ qua.
+          ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
+          OPENAI_ADMIN_KEY: ${{ secrets.OPENAI_ADMIN_KEY }}
+          # Nếu số Claude API gấp 100 lần trang Billing trên console thì đổi thành "0"
+          ANTHROPIC_AMOUNT_IN_CENTS: "1"
+          # Ảnh đẹp ngẫu nhiên ở giữa màn hình:
+          #   picsum = ảnh chụp phong cảnh/đời sống (không cần key) · artic = tranh cổ điển (không cần key)
+          #   apod = ảnh thiên văn NASA · unsplash = cần secret UNSPLASH_ACCESS_KEY · none = tắt
+          #   Ghép nhiều nguồn: "picsum,artic,apod"
+          DASH_IMAGE_SOURCE: "picsum,artic"
+          DASH_IMAGE_QUERY: "landscape"      # chủ đề cho artic / unsplash
+          DASH_IMAGE_CHANGE_MIN: "60"        # bao nhiêu phút đổi ảnh một lần
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
+          NASA_API_KEY: ${{ secrets.NASA_API_KEY }}
+          DASH_FABLE_KEY: ${{ vars.DASH_FABLE_KEY }}
+          SECRET_PATH: ${{ secrets.SECRET_PATH }}
+        run: |
+          python render.py --out "_site/${SECRET_PATH:-img}/dashboard.png"
+          touch _site/index.html
+          # ảnh mẫu (dữ liệu giả) để minh hoạ, ai cũng xem được
+          python render.py --sample sample.json --now "2026-11-06T10:30" --out _site/preview.png
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  # GitHub tự TẮT lịch chạy của repo không có commit nào trong 60 ngày.
+  # Job này tạo 1 commit rỗng khi commit gần nhất đã cũ hơn 45 ngày, để dashboard không âm thầm ngừng cập nhật.
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Giữ lịch chạy luôn bật
+        run: |
+          last=$(git log -1 --format=%ct)
+          age_days=$(( ( $(date +%s) - last ) / 86400 ))
+          echo "Commit gần nhất cách đây $age_days ngày"
+          if [ "$age_days" -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive: giữ lịch chạy [skip ci]"
+            git push
+          fi
