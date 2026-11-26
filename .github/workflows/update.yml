@@ -73,6 +73,11 @@ jobs:
           DASH_IMAGE_CHANGE_MIN: "60"        # bao nhiêu phút đổi ảnh một lần
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           NASA_API_KEY: ${{ secrets.NASA_API_KEY }}
+          # Câu nói mỗi ngày dưới ảnh (ZenQuotes, miễn phí). "none" = tắt
+          DASH_DAILY: "quote"
+          # GitHub: tạo secret GH_DASH_TOKEN (token chỉ đọc). Không có secret thì khối GitHub tự ẩn.
+          GH_DASH_TOKEN: ${{ secrets.GH_DASH_TOKEN }}
+          DASH_GITHUB_MAX: "2"               # số PR chờ review hiện tên; "0" = chỉ hiện số đếm
           DASH_FABLE_KEY: ${{ vars.DASH_FABLE_KEY }}
           SECRET_PATH: ${{ secrets.SECRET_PATH }}
         run: |

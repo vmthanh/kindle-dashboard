@@ -800,11 +800,16 @@ def fetch_weather() -> Weather | None:
         r = requests.get("https://api.open-meteo.com/v1/forecast", params={
             "latitude": LAT, "longitude": LON, "timezone": str(TZ), "forecast_days": 1,
             "current": "temperature_2m,weather_code",
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
         }, timeout=20).json()
         w = Weather(r["current"]["temperature_2m"], r["current"]["weather_code"],
                     r["daily"]["temperature_2m_min"][0], r["daily"]["temperature_2m_max"][0],
                     r["daily"]["precipitation_probability_max"][0] or 0)
+        try:   # giờ mặt trời mọc / lặn, dạng "2026-11-26T05:58"
+            global SUN
+            SUN = (r["daily"]["sunrise"][0][11:16], r["daily"]["sunset"][0][11:16])
+        except Exception:
+            pass
     except Exception as e:  # thời tiết lỗi thì vẫn vẽ phần còn lại
         print("Không lấy được thời tiết:", e)
         return None
@@ -864,6 +869,156 @@ def draw_icon(d, kind, cx, cy, s):
             for i in (-1, 0, 1):
                 x = cx + i * s * .45
                 d.line([(x + 8, cy + s * .35), (x - 8, cy + s * .8)], fill=BLACK, width=7)
+
+
+# ---------------------------------------------------------------- mặt trời · GitHub · từ/câu nói mỗi ngày
+SUN: tuple | None = None       # ("05:58", "17:21")
+GITHUB: dict | None = None     # {"review": [{"repo","num","title"}], "mine": int, "issues": int}
+DAILY: dict | None = None      # {"kind": "word", "word","phonetic","pos","definition"} hoặc {"kind": "quote", "text","author"}
+
+
+QUOTES = [   # dự phòng khi ZenQuotes lỗi
+    ("Simplicity is prerequisite for reliability.", "Edsger W. Dijkstra"),
+    ("The best way out is always through.", "Robert Frost"),
+    ("What we do every day matters more than what we do once in a while.", "Gretchen Rubin"),
+    ("Make it work, make it right, make it fast.", "Kent Beck"),
+    ("Well begun is half done.", "Aristotle"),
+    ("Done is better than perfect.", "Sheryl Sandberg"),
+    ("It always seems impossible until it's done.", "Nelson Mandela"),
+    ("Slow is smooth, and smooth is fast.", "Navy SEAL saying"),
+    ("The secret of getting ahead is getting started.", "Mark Twain"),
+    ("Do the hard jobs first. The easy jobs will take care of themselves.", "Dale Carnegie"),
+]
+
+
+def fetch_quote(now: datetime) -> dict | None:
+    """Câu nói trong ngày từ ZenQuotes (miễn phí, không cần key). Lỗi thì lấy câu dự phòng theo ngày.
+    DASH_DAILY = "none" để tắt."""
+    if os.environ.get("DASH_DAILY", "quote").lower() == "none":
+        return None
+    import requests
+    try:
+        j = requests.get("https://zenquotes.io/api/today", timeout=20, headers=UA).json()
+        q, a = j[0]["q"].strip(), j[0]["a"].strip()
+        if q and "too many requests" not in q.lower():
+            return {"kind": "quote", "text": q, "author": f"{a} · ZenQuotes"}
+    except Exception as e:
+        print("Không lấy được câu nói:", str(e)[:120])
+    q, a = QUOTES[now.toordinal() % len(QUOTES)]
+    return {"kind": "quote", "text": q, "author": a}
+
+
+def fetch_github() -> dict | None:
+    """Cần secret GH_DASH_TOKEN (personal access token, chỉ quyền đọc). Không có thì bỏ qua khối GitHub."""
+    token = os.environ.get("GH_DASH_TOKEN")
+    if not token:
+        return None
+    import requests
+    s = requests.Session()
+    s.headers.update({"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28", **UA})
+
+    def search(q, n):
+        r = s.get("https://api.github.com/search/issues", params={"q": q, "per_page": n, "sort": "updated"}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+
+    try:
+        rv = search("is:open is:pr review-requested:@me archived:false", 5)
+        mine = search("is:open is:pr author:@me archived:false", 1)["total_count"]
+        issues = search("is:open is:issue assignee:@me archived:false", 1)["total_count"]
+        review = [{"repo": it["repository_url"].rsplit("/", 1)[-1], "num": it["number"], "title": it["title"]}
+                  for it in rv.get("items", [])]
+        return {"review": review, "review_total": rv.get("total_count", len(review)), "mine": mine, "issues": issues}
+    except Exception as e:
+        print("GitHub:", str(e)[:120])
+        return {"error": True}
+
+
+def wrap(d, text: str, f, max_w: float, max_lines: int) -> list[str]:
+    words, lines, cur = text.split(), [], ""
+    for w in words:
+        t = (cur + " " + w).strip()
+        if d.textlength(t, font=f) <= max_w:
+            cur = t
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = fit(d, lines[-1] + " …", f, max_w)
+    return lines
+
+
+def ipa_font(size: int):
+    """Inter thiếu vài ký tự phiên âm (ɪ, ʊ, ʒ…) → dùng DejaVu Sans, có sẵn trên máy chạy GitHub."""
+    for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/Library/Fonts/Arial Unicode.ttf"):
+        if os.path.exists(path):
+            return ImageFont.truetype(path, round(size * SCALE))
+    return font("Regular", size)
+
+
+def draw_sun_icon(d, cx, cy, r):
+    d.ellipse([cx - r * 0.45, cy - r * 0.45, cx + r * 0.45, cy + r * 0.45], outline=DARK, width=3)
+    import math
+    for k in range(8):
+        a = k * math.pi / 4
+        d.line([(cx + math.cos(a) * r * 0.65, cy + math.sin(a) * r * 0.65),
+                (cx + math.cos(a) * r, cy + math.sin(a) * r)], fill=DARK, width=3)
+
+
+def draw_github(d, y: int) -> int:
+    """GITHUB: số PR chờ bạn review / PR của bạn đang mở / issue giao cho bạn + vài PR cần review."""
+    if not GITHUB:
+        return y
+    if GITHUB.get("error"):
+        return section_title(d, y, "GITHUB", "lỗi token, xem log Actions")
+    rv = GITHUB.get("review") or []
+    n_rv = GITHUB.get("review_total", len(rv))
+    parts = [f"{n_rv} chờ review" if n_rv else "Không có PR chờ review"]
+    if GITHUB.get("mine"):
+        parts.append(f"{GITHUB['mine']} PR của bạn")
+    if GITHUB.get("issues"):
+        parts.append(f"{GITHUB['issues']} issue")
+    y = section_title(d, y, "GITHUB", " · ".join(parts))
+    f_num, f_t = font("Medium", 26), font("Regular", 28)
+    num_w = 190
+    for pr in rv[:int(os.environ.get('DASH_GITHUB_MAX') or 2)]:
+        tag = f"{pr.get('repo', '')}#{pr.get('num', '')}"
+        d.text((MARGIN, y + 2), fit(d, tag, f_num, num_w - 16), font=f_num, fill=MID)
+        d.text((MARGIN + num_w, y), fit(d, pr.get("title", ""), f_t, W - 2 * MARGIN - num_w), font=f_t, fill=BLACK)
+        y += 42
+    return y + 22
+
+
+def draw_daily(d, y: int) -> int:
+    """Từ tiếng Anh mỗi ngày, hoặc câu nói mỗi ngày."""
+    if not DAILY:
+        return y
+    if DAILY.get("kind") == "quote":
+        f_q = font("Medium", 32)
+        lines = wrap(d, f"“{DAILY.get('text', '')}”", f_q, W - 2 * MARGIN, 3)
+        for ln in lines:
+            d.text((MARGIN, y), ln, font=f_q, fill=BLACK)
+            y += 42
+        d.text((MARGIN, y + 2), f"— {DAILY.get('author', '')}", font=font("Regular", 26), fill=MID)
+        return y + 56
+    f_w, f_meta, f_def = font("Bold", 44), font("Regular", 26), font("Regular", 28)
+    d.text((MARGIN, y), "TỪ HÔM NAY", font=font("Bold", 22), fill=MID)
+    y += 30
+    word = DAILY.get("word", "")
+    d.text((MARGIN, y), word, font=f_w, fill=BLACK)
+    meta = " · ".join(x for x in (DAILY.get("phonetic"), DAILY.get("pos")) if x)
+    if meta:
+        f_ipa = ipa_font(25)
+        d.text((MARGIN + d.textlength(word, font=f_w) + 20, y + 16), meta, font=f_ipa, fill=MID)
+    y += 56
+    for ln in wrap(d, DAILY.get("definition", ""), f_def, W - 2 * MARGIN, 2):
+        d.text((MARGIN, y), ln, font=f_def, fill=DARK)
+        y += 38
+    return y + 18
 
 
 # ---------------------------------------------------------------- vẽ
@@ -946,9 +1101,15 @@ def render(events: list[Event], now: datetime, weather: Weather | None = None) -
             d.text((MARGIN + 32, y + 106), fit(d, "@ " + nxt.location, f_sub, W - 2 * MARGIN - 64), font=f_sub, fill=PALE)
         y += ch + 34
 
+    y = draw_github(d, y)
+
     # ---- tính trước khối dưới cùng (lịch hôm nay + ngày mai); ảnh lấp phần giữa
     footer_y = H - 64
-    min_photo = 420 if PHOTO else 0   # luôn chừa chỗ cho ảnh đủ lớn
+    daily_h = 0
+    if DAILY:   # đo chiều cao khối từ/câu nói bằng một bản vẽ nháp
+        _tmp = ImageDraw.Draw(Image.new("L", (10, 10)))
+        daily_h = draw_daily(_tmp, 0) + 8
+    min_photo = 260 + daily_h if PHOTO else daily_h   # chừa chỗ cho ảnh + khối từ/câu nói
     cal_max, tom_max = (6, 3) if PHOTO else (12, 6)
 
     def _bottom_h(cm, tm):
@@ -957,7 +1118,8 @@ def render(events: list[Event], now: datetime, weather: Weather | None = None) -
         return (62 + 46 * cr + (36 if len(ev_today) > cm else 0) + 26) + (62 + 44 * tr) + 16
 
     # thiếu chỗ cho ảnh → bớt dòng lịch (ngày mai trước, rồi hôm nay)
-    while footer_y - _bottom_h(cal_max, tom_max) - y < min_photo and (tom_max > 1 or cal_max > 1):
+    # lịch hôm nay luôn giữ ít nhất 3 dòng; thiếu chỗ thì ảnh nhỏ lại (quá nhỏ thì ẩn ảnh)
+    while footer_y - _bottom_h(cal_max, tom_max) - y < min_photo and (tom_max > 1 or cal_max > 3):
         if tom_max > 1:
             tom_max -= 1
         else:
@@ -965,9 +1127,15 @@ def render(events: list[Event], now: datetime, weather: Weather | None = None) -
     bottom_y = footer_y - _bottom_h(cal_max, tom_max)
 
     # ============ ẢNH ĐẸP NGẪU NHIÊN (khu vực chính)
-    if PHOTO:
-        draw_photo(img, d, y, bottom_y - 16)
+    if PHOTO and bottom_y - 16 - daily_h - y >= 200:
+        draw_photo(img, d, y, bottom_y - 16 - daily_h)
+        if DAILY:
+            draw_daily(d, bottom_y - daily_h)
+    elif PHOTO and DAILY:   # không đủ chỗ cho ảnh: chỉ vẽ khối từ/câu nói
+        draw_daily(d, bottom_y - daily_h)
     else:
+        if DAILY:
+            y = draw_daily(d, y)
         bottom_y = y   # không có ảnh: lịch dồn lên trên
 
     # ============ LỊCH HÔM NAY (gọn, ghim phía dưới)
@@ -1012,6 +1180,12 @@ def render(events: list[Event], now: datetime, weather: Weather | None = None) -
     # ============ FOOTER
     d.line([(MARGIN, footer_y), (W - MARGIN, footer_y)], fill=LIGHT, width=2)
     d.text((MARGIN, footer_y + 16), (f"{THU[today.weekday()]} {today.day}/{today.month} · " if LAYOUT == "claude" else "") + f"Cập nhật {now.strftime('%H:%M %d/%m')}", font=font("Regular", 24), fill=MID)
+    if SUN:   # mặt trời mọc – lặn, góc phải chân trang
+        st = f"{SUN[0]} – {SUN[1]}"
+        fs = font("Medium", 26)
+        sw = d.textlength(st, font=fs)
+        d.text((W - MARGIN - sw, footer_y + 14), st, font=fs, fill=DARK)
+        draw_sun_icon(d, W - MARGIN - sw - 24, footer_y + 31, 14)
     return img
 
 
@@ -1024,7 +1198,7 @@ def main():
     ap.add_argument("--now", help="giả lập thời điểm, vd 2026-11-03T10:30")
     args = ap.parse_args()
 
-    global LAYOUT, CLAUDE_USAGE, API_USAGE, PHOTO
+    global LAYOUT, CLAUDE_USAGE, API_USAGE, PHOTO, SUN, GITHUB, DAILY
     if args.layout:
         LAYOUT = args.layout.strip().lower()
     now = datetime.fromisoformat(args.now).replace(tzinfo=TZ) if args.now else datetime.now(TZ)
@@ -1035,6 +1209,8 @@ def main():
         weather = Weather(**w) if w else None
         CLAUDE_USAGE = sample.get("claude")
         API_USAGE = sample.get("api")
+        SUN = tuple(sample["sun"]) if sample.get("sun") else None
+        GITHUB, DAILY = sample.get("github"), sample.get("daily")
     else:
         if os.environ.get("DATA_URL"):
             events, tasks = fetch_appscript(os.environ["DATA_URL"], now.date())
@@ -1042,6 +1218,8 @@ def main():
             events, tasks = fetch_google(now.date())
         weather = fetch_weather()
         API_USAGE = fetch_api_usage(now)
+        GITHUB = fetch_github()
+        DAILY = fetch_quote(now)
     if args.photo:
         PHOTO = (Image.open(args.photo).convert("RGB"), "Ảnh mẫu")
     elif not args.sample:

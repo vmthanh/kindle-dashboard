@@ -56,16 +56,30 @@
     "rain": 70,
     "aqi": 132
   },
-  "api": {
-    "Claude API": {
-      "cost": 42.18,
-      "tokens": 1830000,
-      "error": null
-    },
-    "OpenAI API": {
-      "cost": 9.6,
-      "tokens": 245000,
-      "error": null
-    }
+  "sun": [
+    "05:58",
+    "17:21"
+  ],
+  "github": {
+    "review": [
+      {
+        "repo": "web-app",
+        "num": 142,
+        "title": "Add lint check to CI pipeline"
+      },
+      {
+        "repo": "api",
+        "num": 87,
+        "title": "Fix token refresh on 401"
+      }
+    ],
+    "review_total": 3,
+    "mine": 2,
+    "issues": 4
+  },
+  "daily": {
+    "kind": "quote",
+    "text": "Simplicity is prerequisite for reliability.",
+    "author": "Edsger W. Dijkstra"
   }
 }

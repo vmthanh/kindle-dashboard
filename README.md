@@ -1,8 +1,10 @@
-# Kindle Dashboard: biến Kindle thành màn hình Lịch + Ảnh đẹp
+# Kindle Dashboard: biến Kindle thành màn hình Lịch + Ảnh đẹp + GitHub
 
 Bộ này biến chiếc Kindle đang để không thành một màn hình để bàn, hiện:
 - **lịch Google** hôm nay và ngày mai,
-- **thời tiết + chất lượng không khí**,
+- **thời tiết + chất lượng không khí**, giờ mặt trời mọc/lặn,
+- **câu nói mỗi ngày** (ZenQuotes),
+- (tuỳ chọn) **GitHub**: PR chờ bạn review, PR của bạn, issue giao cho bạn (Phần 8),
 - **một bức ảnh đẹp ngẫu nhiên** (ảnh chụp, tranh cổ điển hoặc ảnh thiên văn), đổi mỗi giờ,
 - (tuỳ chọn) **chi phí + token Claude API / OpenAI API** (Phần 6),
 - (tuỳ chọn) **mức dùng gói Claude Pro/Max** (Phần 5).
@@ -225,6 +227,21 @@ Phần giữa màn hình là một bức ảnh, tự chuyển sang xám và tăn
 - Nguồn nào lỗi thì tự chuyển sang nguồn khác (cuối cùng là `picsum`). Tất cả đều lỗi thì phần lịch dồn lên, dashboard vẫn chạy.
 - `"none"` để tắt ảnh.
 
+## Phần 8 (tuỳ chọn): GitHub
+
+Hiện số PR đang chờ bạn review, số PR của bạn đang mở, số issue giao cho bạn, và tên 2 PR chờ review gần nhất.
+
+1. Tạo token: **github.com → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+   - *Repository access*: **All repositories** (hoặc chọn các repo muốn theo dõi)
+   - *Permissions*: **Pull requests: Read-only**, **Issues: Read-only** (Metadata tự bật)
+   - Đặt hạn dùng (ví dụ 1 năm) và ghi nhớ ngày hết hạn.
+2. Trong repo `kindle-dashboard`: **Settings → Secrets and variables → Actions → New repository secret**, tên `GH_DASH_TOKEN`, dán token.
+3. **Actions → Run workflow**.
+
+> Ảnh dashboard nằm ở link công khai (có đường dẫn bí mật). Nếu không muốn lộ tên repo/PR riêng tư, đặt `DASH_GITHUB_MAX: "0"` trong `update.yml` để chỉ hiện số đếm.
+
+Câu nói mỗi ngày lấy từ ZenQuotes, không cần key. ZenQuotes lỗi thì dùng câu dự phòng có sẵn trong code. Tắt bằng `DASH_DAILY: "none"`.
+
 ## Giữ lịch chạy luôn bật
 
 GitHub **tự tắt lịch chạy** của repo không có commit nào trong 60 ngày. Workflow có sẵn job `keepalive`: khi commit gần nhất cũ hơn 45 ngày, nó tự tạo một commit rỗng. Không cần làm gì thêm.
@@ -243,6 +260,7 @@ GitHub **tự tắt lịch chạy** của repo không có commit nào trong 60 n
 | Actions báo ❌ ở bước deploy ("No artifacts…") | Lỗi phía GitHub, tự hết ở lượt sau. Muốn ngay thì bấm **Re-run failed jobs**. |
 | Actions báo lỗi "Apps Script báo lỗi… kiểm tra token" | DATA_URL sai token. Dán DATA_URL vào trình duyệt: ra `{"error":"forbidden"}` là sai. Sửa secret `DATA_URL`. |
 | Mở link ảnh báo 404 | Chưa bật **Settings → Pages → Source: GitHub Actions**, workflow chưa chạy xong, hoặc gõ sai `SECRET_PATH` trong link. |
+| Khối GitHub ghi "lỗi token" | Token sai hoặc hết hạn → tạo token mới, cập nhật secret `GH_DASH_TOKEN`. |
 | Không thấy ảnh | Xem log bước "Vẽ dashboard" trong tab Actions: dòng "Lấy ảnh từ … lỗi" cho biết nguồn nào hỏng. |
 | Chi phí API ghi "lỗi" | Admin key sai hoặc hết hạn. Xem log bước "Vẽ dashboard" trong tab Actions, sửa secret. |
 | Mục Claude ghi "SỐ LIỆU CŨ" | Mac ngừng gửi quá 2 giờ (máy ngủ, mất điện, hết đăng nhập Claude Code). Xem `~/kindle-dashboard-mac/claude_usage.log`. Nếu báo "Không đọc được token" thì chạy `claude` để đăng nhập lại. |
